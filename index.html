@@ -17,6 +17,7 @@
 <body>
 <header class="topbar">
   <h1 id="title">내역</h1>
+  <button id="gear" class="icon gear" aria-label="설정">⚙️</button>
   <button id="sync" class="sync"><span id="dot" class="dot"></span><span id="syncText">연결 안 됨</span></button>
 </header>
 <main>
@@ -26,13 +27,14 @@
   </div>
   <div id="view"></div>
 </main>
-<button id="add" class="fab primary" aria-label="쓴 돈 적기">+ 적기</button>
+<button id="add" class="fab primary">+ 적기</button>
 <nav class="nav">
   <button data-v="list"><i>🧾</i><span>내역</span></button>
   <button data-v="cal"><i>📅</i><span>달력</span></button>
   <button data-v="fix"><i>📌</i><span>고정비</span></button>
+  <button data-v="plan"><i>💰</i><span>돈 일정</span></button>
+  <button data-v="car"><i>🚗</i><span>자동차</span></button>
   <button data-v="stat"><i>📊</i><span>통계</span></button>
-  <button data-v="set"><i>⚙️</i><span>설정</span></button>
 </nav>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" hidden></div>
