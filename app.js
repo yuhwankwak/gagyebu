@@ -16,7 +16,8 @@ const today = () => ymd(new Date());
 const won = n => n.toLocaleString('ko-KR') + '원';
 const sum = L => L.reduce((a, r) => a + r.w, 0);
 const shift = (ym, n) => { const d = new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
-const uid = () => Date.now() + '-' + Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+let lastId = 0;
+const uid = () => (lastId = Math.max(Date.now(), lastId + 1)) + '-' + Math.random().toString(36).slice(2, 8).padEnd(6, '0');
 const ICON = { '병원·약국': '🏥', '기름값': '⛽', '식사': '🍚', '마트·편의점': '🛒', '카페·간식': '☕', '쇼핑': '🛍️', '여가·운동': '🏃', '교육': '📚', '여행·숙박': '🧳', '택시·교통': '🚕', '자동차·주차': '🚗', '미용': '💈', '통신·구독': '📱', '세금·공과금': '🧾', '주거·대출': '🏠', '보험': '🛡️', '모임·경조사': '🎁', '카드 청구(내역 모름)': '💳' };
 const icon = c => ICON[c] || '•';
 
@@ -37,7 +38,7 @@ function toast(t, act, fn) {
 }
 
 /* ---------- 자료 ---------- */
-let base = LS.get('data', null), events = LS.get('events', []), conf = LS.get('conf', {}), sent = LS.get('sent', '');
+let base = LS.get('data', null), events = LS.get('events', []), conf = LS.get('conf', {}), sent = LS.get('sent', ''), cats = LS.get('cats', { live: [], hide: [] });
 if (!conf.device) { conf.device = Math.random().toString(36).slice(2, 8); LS.set('conf', conf); }
 let S = { rows: [], fix: [], car: [], plan: [], cats: [], budget: 0, wait: 0 };
 function build() {
@@ -62,7 +63,8 @@ function build() {
   const F = [...fix.values()].sort((a, c) => a.day - c.day || a.n.localeCompare(c.n));
   const base0 = b.cats?.length ? b.cats : ['식사', '마트·편의점', '카페·간식', '기타'];
   const C = [...car.values()].sort((a, c) => (c.d + c.k).localeCompare(a.d + a.k));
-  S = { rows: L, fix: F, car: C, plan: [...plan.values()].sort((a, c) => (a.d || '9').localeCompare(c.d || '9')), budget, wait, cats: [...new Set([...base0, ...L.map(r => r.c), ...F.map(f => f.c)])] };
+  const used = [...L.map(r => r.c), ...F.map(f => f.c)], pickable = [...base0, ...cats.live].filter(c => !cats.hide.includes(c));
+  S = { rows: L, fix: F, car: C, plan: [...plan.values()].sort((a, c) => (a.d || '9').localeCompare(c.d || '9')), budget, wait, cats: [...new Set([...pickable, ...used])], known: [...new Set([...base0, ...used])] };
 }
 function put(...list) {
   for (const e of list) events.push({ id: uid(), v: {}, ...e });
@@ -124,7 +126,7 @@ const G = {
   },
   async req(url, o = {}) {
     const t = this.token(); if (!t) throw new AuthError('login');
-    const r = await fetch('https://www.googleapis.com/' + url, { ...o, headers: { Authorization: 'Bearer ' + t, ...o.headers } });
+    const r = await fetch(url.startsWith('https://') ? url : 'https://www.googleapis.com/' + url, { ...o, headers: { Authorization: 'Bearer ' + t, ...o.headers } });
     if (r.status === 401) { this.drop(); throw new AuthError('login'); }
     if (!r.ok) { const e = new Error('드라이브 오류 ' + r.status); e.status = r.status; throw e; }
     return r.json();
@@ -151,6 +153,21 @@ const G = {
     await this.file('dataId', DATA); await this.file('mineId', `폰 입력 ${conf.device}.json`);
   }
 };
+/* 구글 시트 "가계부 DB". 문제가 있어도 가계부 자체는 그대로 돌아간다 */
+const sheetApp = {
+  items: t => new Map(S[t].map(x => [x.k, x])), cats: () => S.known, uid,
+  made: () => base?.made ? Date.parse(base.made.replace(' ', 'T') + ':00+09:00') || 0 : 0,
+  pending() { const done = new Set(base?.done || []), m = new Map(); for (const e of events) if (!done.has(e.id)) m.set(e.k, Math.max(m.get(e.k) || 0, e.src === 'sheet' ? 0 : +e.id.slice(0, 13))); return m; },
+  apply(L) { for (const e of L) events.push({ id: uid(), ...e, src: 'sheet' }); LS.set('events', events); build(); },
+  setCats(live, hide) { const c = { live, hide }; if (JSON.stringify(c) !== JSON.stringify(cats)) { cats = c; LS.set('cats', cats); build(); } }
+};
+let sheetInfo = { errors: 0, problem: '' };
+async function syncSheet() {
+  if (!Array.isArray(base?.rows)) return;
+  try { sheetInfo = await Sheet.run(G, conf, sheetApp); conf.sheetAt = Date.now(); if (sheetInfo.took) toast(`시트에서 고친 ${sheetInfo.took}개를 넣었습니다.`); }
+  catch (e) { if (e instanceof AuthError) throw e; console.error(e); sheetInfo = { errors: 0, problem: `시트를 맞추지 못했습니다 (${e.status || e.message || e})` }; }
+  LS.set('conf', conf);
+}
 let running = null, again = false, state = 'idle';
 function sync() {
   if (running) { again = true; return running; }
@@ -164,6 +181,7 @@ function sync() {
         base = d; const done = new Set(d.done || []); events = events.filter(e => !done.has(e.id));
         LS.set('data', d); LS.set('events', events);
       }
+      build(); await syncSheet();
       const body = JSON.stringify({ v: 1, events });
       if (body !== sent) { await G.req(`upload/drive/v3/files/${conf.mineId}?uploadType=media&fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body }); sent = body; LS.set('sent', sent); }
       conf.at = Date.now(); LS.set('conf', conf); status('ok'); build(); if (!$('#dlg').open && document.activeElement?.type !== 'search') draw();
@@ -223,7 +241,7 @@ function edit(r, day) {
     const x = Object.fromEntries(Object.entries(v).filter(([k, q]) => q !== r[k])); if (Object.keys(x).length) { put({ type: 'edit', k: r.k, v: x }); toast('고쳤습니다.'); }
   }], ...(r ? [['지우기', 'danger', (f, b) => {
     if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = '정말 지울까요?'; return; }
-    dlg.close(); put({ type: 'del', k: r.k }); toast('지웠습니다. 합계에서도 빠졌습니다.', '되돌리기', () => put({ type: 'undel', k: r.k }));
+    dlg.close(); put({ type: 'del', k: r.k }); toast('지웠습니다. 합계에서도 빠졌습니다.', '되돌리기', () => put(/^[pm]/.test(r.k) ? { type: 'add', k: r.k[0] === 'p' ? r.k : 'p' + uid(), v: { d: r.d, s: r.s, c: r.c, w: r.w, p: r.p, m: r.m } } : { type: 'undel', k: r.k }));   // 직접 적은 것은 노트북에서 아주 지워지므로 다시 넣는다
   }]] : [])]);
   if (r) { const p = el(null, 'p', 'muted small', `${r.b}${r.h ? ' · ' + r.h : ''}. 취소된 결제는 "지우기"를 누르면 합계에서 빠집니다.`); dlg.querySelector('h2').after(p); }
   else setTimeout(() => F.w.focus(), 60);
@@ -418,6 +436,9 @@ const Views = {
     const b = el(V, 'section', 'card'); el(b, 'h3', '', '자료');
     for (const t of [base?.upto ? `결제 문자는 ${base.upto}까지 들어 있습니다.` : '아직 받은 자료가 없습니다.', base?.made ? `노트북이 정리한 때: ${base.made}` : '', S.wait ? `폰에서 적은 ${S.wait}개를 노트북이 가져가기를 기다리고 있습니다. 합계에는 이미 들어 있습니다.` : '', '문자가 오지 않은 결제, 현금, 계좌이체는 직접 적어야 합니다.', '새 결제 문자는 폰의 문자 백업이 끝난 뒤에 들어옵니다.']) if (t) el(b, 'p', 'small', t);
     btn(b, '', '지금 새로 받기', connect);
+    const g = el(V, 'section', 'card'); el(g, 'h3', '', '구글 시트 "가계부 DB"'); el(g, 'p', 'muted small', '같은 자료가 들어 있는 시트입니다. 시트에서 고치면 앱을 열거나 맞출 때 들어옵니다.');
+    for (const t of [sheetInfo.problem, sheetInfo.errors ? `잘못 적혀서 넣지 못한 줄이 ${sheetInfo.errors}개 있습니다. 시트의 error 칸을 봐 주세요.` : '', conf.sheetAt ? `마지막으로 맞춘 때: ${Sheet.stamp(conf.sheetAt).slice(0, 16)}` : '아직 만들지 않았습니다. 구글 드라이브를 연결하면 저절로 만들어집니다.']) if (t) el(g, 'p', 'small', t);
+    if (conf.dbId) el(g, 'a', '', '시트 열기', { href: Sheet.link(conf.dbId), target: '_blank', rel: 'noopener' });
   }
 };
 function draw() {
