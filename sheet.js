@@ -9,12 +9,14 @@ const Sheet = (() => {
   const TABS = {
     fix: { title: 'fix(고정비)', pre: 'f', cols: [['name', '이름', 'n', 'text', { need: 1 }], ['category', '항목', 'c', 'cat'], ['amount', '한 달 금액, 원', 'w', 'int', { need: 1 }], ['day', '매달 며칠, 1~31', 'day', 'day'], ['method', '결제 방법', 'p', 'text'], ['start', '시작한 달, YYYY-MM', 'from', 'month', { need: 1 }], ['end', '끝나는 달, YYYY-MM, 계속이면 빈칸', 'to', 'month'], ['memo', '메모', 'm', 'text'], ['inRows', '결제 문자로 내역에도 들어오면 TRUE', 'sms', 'bool'], ['needCheck', '확인 필요하면 TRUE', 'chk', 'bool']] },
     rows: { title: 'rows(내역)', pre: 'p', cols: [['date', '날짜, YYYY-MM-DD', 'd', 'date', { need: 1 }], ['time', '시각, 앱이 적음', 'h', '=text'], ['store', '가게', 's', 'text'], ['category', '항목', 'c', 'cat'], ['amount', '금액, 원', 'w', 'int', { need: 1 }], ['method', '결제 방법', 'p', 'text'], ['memo', '메모', 'm', 'text'], ['source', '어디서 온 자료, 앱이 적음', 'b', '=text']] },
-    plan: { title: 'plan(돈 일정)', pre: 's', cols: [['type', 'out 낼 돈, in 받을 돈', 't', 'enum', { list: { out: '낼 돈', in: '받을 돈' } }], ['name', '이름', 'n', 'text', { need: 1 }], ['place', '어디에, 어디서', 'by', 'text', { max: 60 }], ['date', '낼 돈은 언제까지, 받을 돈은 생긴 날, YYYY-MM-DD', 'd', 'date'], ['amount', '금액, 원, 모르면 0', 'w', 'int', { min: 0 }], ['received', '실제로 받은 돈, 원', 'got', 'int', { min: 0 }], ['status', 'todo 아직, done 냈음, sent 신청함, got 받음, no 못 받음, none 신청 안 함', 'st', 'enum', { list: STATE }], ['statusDate', '내거나 신청하거나 받은 날, YYYY-MM-DD', 'on', 'date'], ['yearly', '해마다 내면 TRUE', 'rep', 'bool'], ['rowIds', '묶은 내역의 id, 쉼표로', 'rows', 'ids'], ['memo', '메모', 'm', 'text'], ['needCheck', '확인 필요하면 TRUE', 'chk', 'bool']] },
+    plan: { title: 'plan(돈 일정)', pre: 's', cols: [['type', 'out 낼 돈, in 받을 돈', 't', 'enum', { list: { out: '낼 돈', in: '받을 돈' } }], ['name', '이름', 'n', 'text', { need: 1 }], ['place', '어디에, 어디서', 'by', 'text', { max: 60 }], ['date', '낼 돈은 언제까지, 받을 돈은 생긴 날, YYYY-MM-DD', 'd', 'date'], ['amount', '금액, 원, 모르면 0', 'w', 'int', { min: 0 }], ['received', '실제로 받은 돈, 원', 'got', 'int', { min: 0 }], ['status', 'todo 아직, done 냈음, sent 신청함, got 받음, no 못 받음, none 신청 안 함', 'st', 'enum', { list: STATE }], ['statusDate', '내거나 신청하거나 받은 날, YYYY-MM-DD', 'on', 'date'], ['yearly', '해마다 내면 TRUE', 'rep', 'bool'], ['rowIds', '묶은 내역의 id, 쉼표로', 'rows', 'ids'], ['memo', '메모', 'm', 'text'], ['needCheck', '확인 필요하면 TRUE', 'chk', 'bool'],
+      ['careType', '병원 종류, 2세대 실손일 때만: ' + Object.entries(Claim.KIND).map(([k, x]) => k + ' ' + x[0]).join(', '), 'kd', 'pick', { list: Claim.names, add: 1 }], ['manualTherapy', '도수치료면 TRUE', 'ds', 'bool', { add: 1 }], ['paid', '낸 병원비, 원, rowIds가 있으면 0', 'pd', 'int', { min: 0, add: 1 }], ['nonCovered', '그중 비급여, 원, 모르면 빈칸, 없으면 0, 여러 번 갔으면 내역id=금액을 쉼표로', 'np', 'nonpay', { add: 1 }], ['docs', '받은 서류를 쉼표로: receipt 영수증, detail 세부내역서, drug 약제비 영수증, rx 처방전, cert 진단서나 소견서', 'dc', 'docs', { add: 1 }], ['docLinks', '서류 사진 링크, receipt=https://... 처럼 띄어쓰기로 나눔', 'dl', 'links', { add: 1 }]] },
     car: { title: 'car(자동차)', pre: 'c', cols: [['date', '날짜, YYYY-MM-DD', 'd', 'date', { need: 1 }], ['work', '한 일', 'n', 'text', { need: 1 }], ['car', '어느 차', 'car', 'text', { max: 40 }], ['km', '주행거리, 모르면 0', 'km', 'int', { min: 0, max: 999999999 }], ['amount', '낸 돈, 원, 모르면 0', 'w', 'int', { min: 0 }], ['place', '어디서', 's', 'text'], ['nextDate', '다음에 할 날짜, YYYY-MM-DD', 'nd', 'date'], ['nextKm', '다음에 할 주행거리, 없으면 0', 'nk', 'int', { min: 0, max: 999999999 }], ['memo', '메모', 'm', 'text'], ['needCheck', '확인 필요하면 TRUE', 'chk', 'bool']] },
     cats: { title: 'cats(분류)', pre: 'g', cols: [['name', '항목 이름', 'n', 'text', { need: 1 }]] }
   };
   const TAIL = [['updatedAt', '고친 때, YYYY-MM-DD HH:MM:SS, 모르면 비우기'], ['deleted', '지우려면 TRUE'], ['error', '잘못된 칸 안내, 앱이 적음'], ['sync', '앱 전용, 고치지 마세요']];
   const heads = T => [['id', '번호, 새 줄은 비워 두기'], ...T.cols, ...TAIL].map(c => `${c[0]} (${c[1]})`);
+  const added = T => T.cols.filter(c => c[4]?.add);   // 나중에 생긴 열. 예전 시트에는 맨 뒤에 붙인다
   const names = T => ['id', ...T.cols.map(c => c[0]), ...TAIL.map(c => c[0])];
 
   /* ---------- 칸 읽기 ---------- */
@@ -42,11 +44,23 @@ const Sheet = (() => {
     },
     bool(x) { if (typeof x === 'boolean') return x; const s = String(x ?? '').trim().toLowerCase(); if (['', 'false', '0', '아니오', '아니요', 'no', 'n'].includes(s)) return false; if (['true', '1', '예', '네', 'yes', 'y'].includes(s)) return true; throw 'TRUE나 FALSE로 적어 주세요'; },
     enum(x, o) { const s = String(x ?? '').trim(), L = Object.keys(o.list), hit = blank(s) ? L[0] : L.find(k => k === s.toLowerCase() || o.list[k] === s); if (!hit) throw `${L.join(', ')} 중에서 적어 주세요`; return hit; },
+    pick(x, o) { return blank(x) ? '' : (o.list[''] === String(x).trim() ? '' : READ.enum(x, o)); },
+    nonpay(x) {
+      const s = String(x ?? '').replace(/(\d)[,](?=\d{3}(?!\d))/g, '$1').replace(/[\s원₩]/g, ''); if (!s) return ''; if (/^\d{1,10}$/.test(s)) return String(+s);
+      const L = s.split(',').map(y => /^([a-z0-9-]{6,30})=(\d{1,10})$/.exec(y)); if (L.length > 100 || L.some(g => !g)) throw '숫자만, 또는 내역id=금액으로 적어 주세요'; return L.map(g => `${g[1]}=${+g[2]}`).join(',');
+    },
+    docs(x) { const D = Claim.DOCS, L = String(x ?? '').split(/[,\n]+/).map(y => y.trim()).filter(Boolean).map(docKey); if (L.includes('')) throw `${Object.keys(D).join(', ')} 중에서 쉼표로 적어 주세요`; return Object.keys(D).filter(k => L.includes(k)).join(','); },
+    links(x) {
+      const m = {}; for (const y of String(x ?? '').split(/[\s,]+(?=\S+?=https:)|\s+/).filter(Boolean)) { const i = y.indexOf('='), k = docKey(y.slice(0, i)); if (i < 1 || !k || !Claim.okLink(y.slice(i + 1))) throw 'receipt=https://... 처럼 적어 주세요'; m[k] = y.slice(i + 1); }
+      return Object.keys(Claim.DOCS).filter(k => m[k]).map(k => `${k}=${m[k]}`).join(' ');
+    },
     ids(x) { const L = Array.isArray(x) ? x : String(x ?? '').split(/[,\s]+/).filter(Boolean); if (L.length > 200 || L.some(k => !/^[a-z0-9-]{6,30}$/.test(k))) throw '내역의 id를 쉼표로 나눠 적어 주세요'; return L.join(','); }
   };
+  const docKey = s => { s = s.replace(/\s/g, ''); return Claim.DOCS[s] ? s : /세부/.test(s) ? 'detail' : /약제|약국/.test(s) ? 'drug' : /처방/.test(s) ? 'rx' : /진단|소견/.test(s) ? 'cert' : /영수/.test(s) ? 'receipt' : ''; };
   const mine = c => c[3][0] !== '=', read = (c, x) => READ[c[3].replace('=', '')](x, c[4] || {});
   function hash(o) { let a = 0xdeadbeef, b = 0x41c6ce57; for (const ch of JSON.stringify(o)) { const n = ch.codePointAt(0); a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677); } a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909); b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); }
   const print = (T, v, del) => hash([...T.cols.filter(mine).map(c => v[c[2]]), !!del]);
+  const older = (T, v, del) => added(T).length && added(T).every(c => !v[c[2]]) ? hash([...T.cols.filter(c => mine(c) && !c[4]?.add).map(c => v[c[2]]), !!del]) : '';   // 열이 늘기 전에 쓴 지문
   const stamp = ms => new Date(ms + 9 * 36e5).toISOString().slice(0, 19).replace('T', ' ');   // 한국 시각
   function when(x) {   // updatedAt 칸 -> 밀리초. 시각을 알 수 없으면 0
     if (typeof x === 'number') return x > 36000 && x < 74000 && x % 1 ? Math.round((x - 25569) * 864e5) - 9 * 36e5 : 0;
@@ -78,7 +92,7 @@ const Sheet = (() => {
       try { del = READ.bool(raw('deleted')); } catch (e) { bad.push(`deleted: ${e}`); }
       if (!bad.length) { const f = fault(tab, v); if (f) bad.push(f); }
       const [h, st = '', basis = 0] = String(raw('sync')).split('@');
-      L.push({ i, raw, id, v, bad, del, st, basis: +basis, synced: !!h, clean: !bad.length && h === print(T, v, del), at: when(raw('updatedAt')), restamped: String(raw('updatedAt')) !== st });
+      L.push({ i, raw, id, v, bad, del, st, basis: +basis, synced: !!h, clean: !bad.length && (h === print(T, v, del) || !!h && h === older(T, v, del)), at: when(raw('updatedAt')), restamped: String(raw('updatedAt')) !== st });
     }
     const keep = new Map(); for (const r of L) if (r.id && (!keep.has(r.id) || r.clean && !keep.get(r.id).clean)) keep.set(r.id, r);
     const tell = (r, t) => { if (t) out.errors++; if (String(r.raw('error')) !== t) out.writes.push({ row: r.i, cells: cells({ error: t }) }); };
@@ -95,6 +109,7 @@ const Sheet = (() => {
       if (keep.get(r.id) !== r) { tell(r, 'id: 다른 줄과 겹칩니다. 새 항목이면 id와 sync를 비워 주세요'); continue; }
       const it = items.get(r.id), cur = it && shape(it);
       if (!r.clean) {                                                    // 누가 고친 줄
+        if (tab === 'plan' && !r.bad.length && !r.del && r.v.t === 'in' && r.v.kd && o.norm) r.v.w = o.norm(r.id, r.v);   // 실손은 앱이 금액을 셈한다
         if (r.bad.length && !(r.del && cur)) { tell(r, r.del ? '' : r.bad.join(' / ')); continue; }
         const app = o.pending.get(r.id) || 0;
         if (app && r.synced && r.restamped && r.at && r.at < app) { cur ? full(r, r.id, cur, false, o.now, o.now) : full(r, r.id, r.v, true, o.now, o.now); continue; }   // 앱에서 더 늦게 고침
@@ -133,8 +148,8 @@ const Sheet = (() => {
   }
 
   /* ---------- 안내 탭 ---------- */
-  const guide = () => [
-    ['이 시트를 고치는 AI와 사람에게 (v1)'], ['내 가계부 앱의 자료입니다. 아래 규칙대로 고치면, 폰에서 앱을 열거나 맞출 때 앱에 들어갑니다.'], [''],
+  const TOP = '이 시트를 고치는 AI와 사람에게 (v2)', guide = () => [
+    [TOP], ['내 가계부 앱의 자료입니다. 아래 규칙대로 고치면, 폰에서 앱을 열거나 맞출 때 앱에 들어갑니다.'], [''],
     ['[꼭 지킬 것]'],
     ['1. 첫 줄(열 이름)과 탭 이름은 바꾸지 않습니다.'],
     ['2. 고치면 안 되는 열: id, sync, error, 그리고 rows 탭의 time과 source. 앱이 씁니다.'],
@@ -152,6 +167,11 @@ const Sheet = (() => {
     ['fix(고정비): 매달 나가는 돈. 금액이 바뀌면 기존 줄의 end를 지난달로 적고, 새 금액으로 새 줄을 만들어 start를 이번 달로 적습니다. amount만 고치면 지난달들의 금액도 바뀝니다. 해지하면 end에 마지막으로 나간 달을 적습니다.'],
     ['rows(내역): 쓴 돈. 취소된 결제는 deleted를 TRUE로 바꿉니다. 돌려받은 돈은 음수로 적습니다.'],
     ['plan(돈 일정): type이 out이면 낼 돈(status는 todo나 done), in이면 받을 돈이나 보험금(todo, sent, got, no, none). 다 냈으면 status를 done, statusDate를 낸 날로 적습니다. yearly가 TRUE인 것을 냈다고 고칠 때는 내년 날짜로 새 줄도 만듭니다.'],
+    ['plan의 보험 청구(type이 in): 2세대 실손이면 careType에 병원 종류를 적습니다. 그러면 amount(예상 보험금)는 앱이 셈하므로 고치지 않습니다. 다른 보험이면 careType을 비우고 amount에 짐작한 금액을 적습니다.'],
+    ['- 묶은 내역(rowIds)이 있으면 paid는 0, 없으면 한 번 진료받고 낸 돈을 paid에 적습니다. 도수치료는 manualTherapy를 TRUE로 하고 다른 진료와 따로 줄을 만듭니다.'],
+    ['- 셈하는 법: 의원·치과의원·한의원 1만 원, 병원·치과병원·한방병원·종합병원 1만 5천 원, 상급종합병원 2만 원, 약국 처방전 한 장 8천 원을 뺍니다. 한도는 외래 한 번 25만 원, 약 한 장 5만 원. 치과와 한방의 비급여는 뺍니다. 도수치료는 2026-07-01부터 비급여를 빼고 한 해 15번까지.'],
+    ['- 필요 서류: 10만 원 이하는 영수증(비급여가 있으면 세부내역서도), 10만 원이 넘으면 처방전이나 진단서도. 도수치료는 세부내역서와 처방전이나 진단서. 받은 서류는 docs에, 사진 링크는 docLinks에 적습니다.'],
+    ['- 청구 기한은 진료일부터 2년입니다. 공제보다 작은 건은 앱이 "안 됨"으로 보여 주므로 status는 그대로 둡니다.'],
     ['car(자동차): 정비, 검사, 보험, 주행거리 기록. 다음에 할 때는 nextDate나 nextKm에 적습니다.'],
     ['cats(분류): 항목 이름 목록. 다른 탭의 category에는 여기 있는 이름을 똑같이 적습니다. 이름을 바꾸려면 새 줄을 넣고, 바꿀 내역의 category를 고칩니다. deleted는 고르는 목록에서만 빼며, 이미 적힌 내역은 그대로입니다.'], [''],
     ['[고친 뒤]'],
@@ -194,10 +214,20 @@ const Sheet = (() => {
     const load = async () => (await G.req(`${db}/values:batchGet?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&` + all.map(k => 'ranges=' + encodeURIComponent(q(tabs[k].title))).join('&'))).valueRanges.map(r => r.values || []);
     const save = data => G.req(`${db}/values:batchUpdate?fields=totalUpdatedCells`, json('POST', { valueInputOption: 'RAW', data }));
     let took = 0, V = await load();
-    for (let turn = 0; turn < 6; turn++) {
+    for (let turn = 0; turn < 8; turn++) {
       const first = []; all.forEach((k, i) => { if (!V[i].length) first.push({ range: `${q(tabs[k].title)}!A1`, values: k === GUIDE ? guide() : [heads(TABS[k])] }); });
       if (first.length) { await save(first); V = await load(); continue; }
-      const o = { pending: app.pending(), made: app.made(), now: Math.floor(Date.now() / 1000) * 1000, uid: app.uid }, R = {}, ids = [], events = [];
+      if (/\(v1\)$/.test(V[0][0]?.[0] || '')) { await save([{ range: `${q(tabs[GUIDE].title)}!A1`, values: guide() }]); V = await load(); continue; }   // 예전 안내를 새 안내로
+      const more = keys.map((k, i) => { const h = V[i + 1][0].map(x => String(x).trim().split(/[\s(]/)[0]), L = added(TABS[k]).filter(c => !h.includes(c[0])); return { k, at: h.length, L }; }).filter(x => x.L.length);
+      if (more.length) {   // 새로 생긴 열을 맨 뒤에 붙인다
+        const B = []; for (const x of more) {
+          const p = tabs[x.k], sheetId = p.sheetId, lack = x.at + x.L.length - (p.gridProperties.columnCount || 0); if (lack > 0) { B.push({ appendDimension: { sheetId, dimension: 'COLUMNS', length: lack } }); p.gridProperties.columnCount += lack; }
+          x.L.forEach((c, i) => { const r = { startColumnIndex: x.at + i, endColumnIndex: x.at + i + 1 }; if (c[3] !== 'bool') B.push({ repeatCell: { range: { sheetId, startRowIndex: 1, ...r }, cell: { userEnteredFormat: { numberFormat: c[3] === 'int' ? { type: 'NUMBER', pattern: '#,##0' } : { type: 'TEXT' } } }, fields: 'userEnteredFormat.numberFormat' } });
+            B.push({ repeatCell: { range: { sheetId, startRowIndex: 0, endRowIndex: 1, ...r }, cell: { userEnteredFormat: { wrapStrategy: 'WRAP', verticalAlignment: 'TOP', textFormat: { bold: true }, backgroundColor: { red: .86, green: .9, blue: .95 } } }, fields: 'userEnteredFormat(wrapStrategy,verticalAlignment,textFormat,backgroundColor)' } }, { updateDimensionProperties: { range: { sheetId, dimension: 'COLUMNS', startIndex: x.at + i, endIndex: x.at + i + 1 }, properties: { pixelSize: 170 }, fields: 'pixelSize' } }); });
+        }
+        await G.req(`${db}:batchUpdate`, json('POST', { requests: B })); await save(more.map(x => ({ range: `${q(tabs[x.k].title)}!${col(x.at)}1`, values: [x.L.map(c => `${c[0]} (${c[1]})`)] }))); V = await load(); continue;
+      }
+      const o = { pending: app.pending(), norm: app.norm, made: app.made(), now: Math.floor(Date.now() / 1000) * 1000, uid: app.uid }, R = {}, ids = [], events = [];
       keys.forEach((k, i) => { R[k] = k === 'cats' ? compareCats(V[i + 1], app.cats(), o) : compare(k, V[i + 1], app.items(k), o); for (const x of R[k].ids) ids.push({ range: `${q(tabs[k].title)}!${col(x.col)}${x.row + 1}`, values: [[x.id]] }); events.push(...R[k].events); });
       if (ids.length) {   // 새 줄에 번호부터 적고 다시 읽는다. 두 기기가 함께 읽어도 두 번 들어가지 않게
         const now = await load(); if (JSON.stringify(now) !== JSON.stringify(V)) { V = now; continue; }

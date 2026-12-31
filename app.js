@@ -40,7 +40,7 @@ function toast(t, act, fn) {
 /* ---------- 자료 ---------- */
 let base = LS.get('data', null), events = LS.get('events', []), conf = LS.get('conf', {}), sent = LS.get('sent', ''), cats = LS.get('cats', { live: [], hide: [] });
 if (!conf.device) { conf.device = Math.random().toString(36).slice(2, 8); LS.set('conf', conf); }
-let S = { rows: [], fix: [], car: [], plan: [], cats: [], budget: 0, wait: 0 };
+let S = { rows: [], fix: [], car: [], plan: [], cats: [], budget: 0, wait: 0, calc: new Map() }, rowMap = new Map();
 function build() {
   const b = base || { rows: [], fix: {}, car: {}, plan: {}, cats: [], budget: 0, done: [] }, done = new Set(b.done || []);
   const rows = new Map((b.rows || []).map(([k, d, h, s, c, w, p, f, m]) => [k, { k, d, h, s, c, w, p, b: f, m }])), all = new Map([...rows].map(([k, r]) => [k, { ...r }]));
@@ -65,7 +65,10 @@ function build() {
   const C = [...car.values()].sort((a, c) => (c.d + c.k).localeCompare(a.d + a.k));
   const used = [...L.map(r => r.c), ...F.map(f => f.c)], pickable = [...base0, ...cats.live].filter(c => !cats.hide.includes(c));
   S = { rows: L, fix: F, car: C, plan: [...plan.values()].sort((a, c) => (a.d || '9').localeCompare(c.d || '9')), budget, wait, cats: [...new Set([...pickable, ...used])], known: [...new Set([...base0, ...used])] };
+  rowMap = new Map(L.map(r => [r.k, r])); S.calc = new Map(S.plan.filter(p => p.t === 'in').map(p => [p.k, calcOf(p)]));
 }
+const rowsOf = p => p.rows.map(k => rowMap.get(k)).filter(Boolean);
+const calcOf = (p, all = S.plan) => p.t === 'in' ? Claim.calc(p, rowsOf(p), Claim.before(p, all, rowsOf)) : null;
 function put(...list) {
   for (const e of list) events.push({ id: uid(), v: {}, ...e });
   LS.set('events', events); build(); draw(); sync();
@@ -92,13 +95,22 @@ function outs() {   // 앞으로 31일 고정비 + 적어 둔 낼 돈 + 자동�
   for (const { r } of dues()) if (r.nd) L.push({ d: r.nd, n: r.n, w: 0, sub: ['자동차', r.car].filter(Boolean).join(' · '), chk: r.chk, go: () => editCar(r) });
   return L.sort((a, b) => (a.d || '0').localeCompare(b.d || '0'));
 }
+/* 청구 기한: 진료일부터 2년. 1년이 지나면 눈에 띄게 */
+function limit(d) { if (!d) return null; const end = addYear(d, 2), left = daysTo(end); return { end, left, old: today() >= addYear(d, 1), text: left < 0 ? '청구 기한 지남' : left <= 90 ? `청구 기한 ${left}일 남음` : `청구 기한 ${end}` }; }
+const firstDay = p => rowsOf(p).map(r => r.d).sort()[0] || p.d, insured = p => p.t === 'in' && !!(p.kd || p.rows.length || p.dc || p.dl || /생명|화재|손해|손보|보험|해상/.test(p.by + p.n));
+const failed = p => p.st === 'todo' && S.calc.get(p.k)?.why || '';   // 신청해도 받을 돈이 없는 건
+const expect = c => c && c.est ? (c.upto ? '많아야 ' : '예상 ') + won(c.est) : '';
 function unclaimed() {   // 아직 보험금 표시를 안 한 병원비(2년 안)
   const used = new Set(S.plan.flatMap(p => p.rows)), from = addYear(today(), -2), m = new Map();
   for (const r of S.rows) if (r.c === '병원·약국' && r.w > 0 && r.d >= from && !used.has(r.k)) { const n = r.s || '(이름 없음)'; m.has(n) ? m.get(n).push(r) : m.set(n, [r]); }
   const g = [];   // 문자에서 이름이 잘린 같은 병원을 묶는다
   for (const [n, R] of [...m].sort((a, b) => b[0].length - a[0].length)) { const q = n.length >= 5 && g.find(x => x[0].startsWith(n)); q ? q[1].push(...R) : g.push([n, [...R]]); }
-  for (const x of g) x[1].sort((a, b) => b.d.localeCompare(a.d));
-  return g.sort((a, b) => sum(b[1]) - sum(a[1]));
+  const ok = [], low = [];   // 공제보다 작은 방문은 따로 모은다
+  for (const [n, R] of g) {
+    R.sort((a, b) => b.d.localeCompare(a.d)); const kd = Claim.guess(n), day = {}; for (const r of R) day[r.d] = (day[r.d] || 0) + r.w;
+    const A = R.filter(r => !Claim.low(kd, day[r.d])), B = R.filter(r => Claim.low(kd, day[r.d])); if (A.length) ok.push([n, A]); if (B.length) low.push([n, B]);
+  }
+  const by = (a, b) => sum(b[1]) - sum(a[1]); return { ok: ok.sort(by), low: low.sort(by) };
 }
 const fixOf = ym => S.fix.filter(f => f.from <= ym && (!f.to || f.to >= ym));
 
@@ -161,6 +173,7 @@ const sheetApp = {
   apply(L) { for (const e of L) events.push({ id: uid(), ...e, src: 'sheet' }); LS.set('events', events); build(); },
   setCats(live, hide) { const c = { live, hide }; if (JSON.stringify(c) !== JSON.stringify(cats)) { cats = c; LS.set('cats', cats); build(); } }
 };
+sheetApp.norm = (id, v) => { const p = { ...v, k: id, rows: v.rows ? v.rows.split(',') : [] }, c = calcOf(p, S.plan.filter(x => x.k !== id)); return c && c.V.length ? c.est : v.w; };
 let sheetInfo = { errors: 0, problem: '' };
 async function syncSheet() {
   if (!Array.isArray(base?.rows)) return;
@@ -297,6 +310,7 @@ function editPlan(p, t) {
   t = p ? p.t : t; const out = t === 'out', F = form(p ? (out ? '낼 돈 고치기' : '받을 돈 고치기') : out ? '낼 돈 적기' : '받을 돈 적기', [
     ['n', out ? '무슨 돈인가요' : '무슨 보험금(돈)인가요', 'text', p ? p.n : '', { ph: out ? '예: 여행 잔금' : '예: 허리 치료 실손' }], ['w', out ? '금액' : '받을 금액(짐작)', 'money', p ? cnum(p.w) : '', { ph: '몰라도 됩니다' }],
     ['by', out ? '어디에' : '어디서 (보험사)', 'text', p ? p.by : '', { pick: [...new Set(S.plan.map(x => x.by).filter(Boolean))] }], ['d', out ? '언제까지' : '진료일이나 생긴 날', 'date', p ? p.d : out ? today() : ''],
+    ...(out ? [] : [['kd', '병원 종류 (2세대 실손일 때)', 'select', p?.kd || '', { list: Object.keys(Claim.names), names: Claim.names }], ['ds', '도수치료', 'check', !!p?.ds], ...(p?.rows.length ? [] : [['pd', '낸 병원비 (한 번 진료받은 금액)', 'money', p ? cnum(p.pd) : '', { ph: '예: 96,700' }]])]),
     ...(out ? [['rep', '해마다 내는 돈', 'check', p ? p.rep : false]] : [['st', '상태', 'select', p ? p.st : 'todo', { list: Object.keys(ST), names: ST }], ['on', '신청한 날이나 받은 날', 'date', p ? p.on : ''], ['got', '실제로 받은 돈', 'money', p ? cnum(p.got) : '', { ph: '받은 뒤에 적으세요' }]]),
     ['m', '메모', 'text', p ? p.m : '']
   ], [['저장', 'primary grow', f => save(f)], ...(p && out && p.st === 'todo' ? [['냈어요', '', f => paid(f)]] : []), ...(p ? [['지우기', 'danger', (f, b) => {
@@ -304,33 +318,91 @@ function editPlan(p, t) {
     dlg.close(); const { k, ...v } = p; put({ type: 'plandel', k }); toast('지웠습니다.', '되돌리기', () => put({ type: 'plan', k, v }));
   }]] : [])]);
   const n = i => i ? Number(i.value.replace(/\D/g, '')) || 0 : 0;
-  const read = f => ({ t, n: f.n.value.trim(), by: f.by.value.trim(), d: f.d.value, w: n(f.w), got: n(f.got), st: out ? p ? p.st : 'todo' : f.st.value, on: out ? p ? p.on : '' : f.on.value, rep: out ? f.rep.checked : false, rows: p ? p.rows : [], m: f.m.value.trim(), chk: false });
+  const read = f => ({ ...(X ? X.read() : {}), t, n: f.n.value.trim(), by: f.by.value.trim(), d: f.d.value, w: n(f.w), got: n(f.got), st: out ? p ? p.st : 'todo' : f.st.value, on: out ? p ? p.on : '' : f.on.value, rep: out ? f.rep.checked : false, rows: p ? p.rows : [], m: f.m.value.trim(), chk: false });
   function save(f) {
-    const v = read(f); if (!v.n) return toast('무슨 돈인지 적어 주세요.'); if (v.rep && !v.d) return toast('해마다 내는 돈은 날짜를 골라 주세요.');
-    if ((v.st === 'sent' || v.st === 'got') && !v.on) v.on = today(); dlg.close(); put({ type: 'plan', k: p ? p.k : 's' + uid(), v }); toast('저장했습니다.');
+    const v = read(f); if (X) { const e = X.error(); if (e) return toast(e); const c = calcOf({ ...v, k: p?.k }, S.plan); if (c?.V.length) v.w = c.est; } if (!v.n) return toast('무슨 돈인지 적어 주세요.'); if (v.rep && !v.d) return toast('해마다 내는 돈은 날짜를 골라 주세요.');
+    if ((v.st === 'sent' || v.st === 'got') && !v.on) v.on = today(); dlg.close(); const k = p ? p.k : 's' + uid(); put({ type: 'plan', k, v }); const no = failed({ ...v, k }); toast(no ? `받을 돈이 없어 "안 됨(${no})"으로 표시했습니다. "끝난 것"에 있습니다.` : '저장했습니다.');
   }
   function paid(f) {
     const v = read(f); if (!v.n) return toast('무슨 돈인지 적어 주세요.');
     const L = [{ type: 'plan', k: p.k, v: { ...v, st: 'done', on: today() } }]; if (v.rep && v.d) L.push({ type: 'plan', k: 's' + uid(), v: { ...v, d: addYear(v.d, 1) } });
     dlg.close(); put(...L); toast(v.rep ? '냈다고 적었습니다. 내년 것도 만들었습니다.' : '냈다고 적었습니다.', v.w ? '내역에도 넣기' : undefined, () => { put({ type: 'add', k: 'p' + uid(), v: { d: today(), s: v.by || v.n, c: S.cats.includes('기타') ? '기타' : S.cats[0], w: v.w, p: '계좌이체', m: v.n } }); toast('내역에도 넣었습니다. 카드 문자가 오는 결제라면 지워 주세요.'); });
   }
+  const X = out ? null : claimBox(F, p, () => read(F)); X?.show();
   if (p?.rows.length) { const R = S.rows.filter(r => p.rows.includes(r.k)); dlg.querySelector('h2').after(el(null, 'p', 'muted small', `묶은 병원비 ${R.length}건, 낸 돈 ${won(sum(R))}: ` + R.map(r => `${r.d} ${r.s} ${won(r.w)}`).join(', '))); }
 }
+/* 받을 돈 창에 붙는 부분: 예상 보험금, 비급여, 필요 서류 */
+function claimBox(F, p, read) {
+  const box = el(null, 'div', 'claim'), pay = el(box, 'div', 'pay'), N = Claim.nonPay(p?.np), R = p ? rowsOf(p) : [], V = R.length ? Claim.visits({ kd: 'clinic' }, R).filter(v => v.kd !== 'pharm') : [{ ids: [] }];
+  const np = el(box, 'details', 'np'), sm = el(np, 'summary', '', '비급여 금액 적기'); el(np, 'p', 'muted small', '세부내역서에 나온 비급여입니다. 없으면 0, 모르면 비워 두세요.'); const I = [];
+  for (const v of V) {
+    const l = el(np, 'label', 'pickrow'); el(l, 'span', 'what', v.d ? `${v.d} · ${won(v.paid)} 중` : '비급여'); const i = el(l, 'input', 'npin', null, { type: 'text', inputmode: 'numeric', placeholder: '모름', autocomplete: 'off' });
+    const own = v.ids.filter(k => k in N.each), n = own.length ? own.reduce((a, k) => a + N.each[k], 0) : V.length === 1 ? N.all : null; i.value = n === null ? '' : n.toLocaleString('ko-KR');
+    i.oninput = () => { const s = i.value.replace(/\D/g, '').slice(0, 9); i.value = s ? (+s).toLocaleString('ko-KR') : ''; }; I.push([i, v]);
+  }
+  np.open = V.length <= 3 || I.some(([i]) => i.value);
+  const dh = el(box, 'h3', '', '필요 서류'), dn = el(box, 'p', 'muted small'), D = {}, K = Claim.links(p?.dl), has = Claim.got(p?.dc);
+  for (const [k, name] of Object.entries(Claim.DOCS)) {
+    const w = el(box, 'div', 'doc'), r = el(w, 'div', 'pickrow'), l = el(r, 'label', 'what docname'), c = el(l, 'input', '', null, { type: 'checkbox' }), t = el(l, 'span', '', name), tag = el(t, 'em', 'tag'); c.checked = has.includes(k);
+    const go = el(r, 'a', 'open', '사진 보기', { target: '_blank', rel: 'noopener' }), b = btn(r, 'ghost linkbtn', '', () => { a.hidden = !a.hidden; if (!a.hidden) a.focus(); }), a = el(w, 'input', '', null, { type: 'url', placeholder: '사진 링크 붙여넣기 (https://...)', 'aria-label': `${name} 사진 링크`, autocomplete: 'off' }); a.value = K[k] || ''; a.hidden = true;
+    D[k] = { c, tag, a, go, b, name, w };
+  }
+  const wl = F.w.closest('label'), dsl = F.ds.closest('label'); (F.pd ? F.pd.closest('label') : dsl).after(box);
+  const X = {
+    read() {
+      const m = I.filter(([i]) => i.value).map(([i, v]) => [v.ids[0], Number(i.value.replace(/\D/g, ''))]), one = V.length === 1;
+      return { kd: F.kd.value, ds: F.ds.checked && !['', 'pharm'].includes(F.kd.value), pd: F.pd ? Number(F.pd.value.replace(/\D/g, '')) || 0 : 0, np: !m.length ? (N.all !== null && !one ? String(N.all) : '') : one ? String(m[0][1]) : m.map(x => x.join('=')).join(','),
+        dc: Object.keys(D).filter(k => D[k].c.checked).join(','), dl: Object.keys(D).filter(k => D[k].a.value.trim()).map(k => `${k}=${D[k].a.value.trim()}`).join(' ') };
+    },
+    error() { const k = Object.keys(D).find(k => D[k].a.value.trim() && !Claim.okLink(D[k].a.value.trim())); if (k) { D[k].a.hidden = false; D[k].a.focus(); return `${D[k].name} 링크는 https://로 시작하는 주소여야 합니다.`; } return ''; }
+  };
+  function show() {
+    const v = { ...read(), k: p?.k }, c = calcOf(v, S.plan), q = Claim.papers(v, c), real = !!v.kd, drug = v.kd === 'pharm'; wl.hidden = !!c?.V.length; dsl.hidden = !real || drug; if (F.pd) F.pd.closest('label').hidden = !real; np.hidden = !real || drug;
+    pay.replaceChildren(); const d = R.map(r => r.d).sort()[0] || v.d, L = (real || insured(v)) && d && v.st === 'todo' ? limit(d) : null;
+    if (c?.V.length) {
+      el(pay, 'span', 'muted small', c.upto ? '예상 보험금 (많아야)' : '예상 보험금'); el(pay, 'strong', '', c.est ? won(c.est) : `안 됨 (${c.why})`);
+      if (c.V.length === 1) { const x = c.V[0]; if (c.est) el(pay, 'span', 'small', `낸 돈 ${won(x.paid)}${x.cut ? ` - 비급여 ${won(x.cut)}` : ''} - 공제 ${won(x.ded)}${x.capped ? `, 한도 ${won(x.max)}까지` : ''}`); }
+      else el(pay, 'span', 'small', `${c.V.length}번 가서 낸 돈 ${won(c.total)}, 받을 수 있는 방문 ${c.V.filter(x => x.pay).length}번`);
+      const no = c.V.filter(x => x.why); if (c.est && no.length) el(pay, 'span', 'small', `안 됨: ${no.slice(0, 6).map(x => `${+x.d.slice(5, 7)}/${+x.d.slice(8)} ${x.why}`).join(', ')}${no.length > 6 ? ` 외 ${no.length - 6}번` : ''}`);
+      if (c.upto) el(pay, 'span', 'small', '비급여는 받을 수 없는 진료입니다. 비급여 금액을 적으면 정확해집니다.');
+      const nth = Math.max(0, ...c.V.map(x => x.nth || 0)); if (nth) el(pay, 'span', 'small', `도수치료 그해 ${nth}번째 (연 ${Claim.TIMES}번까지, 앱에 적은 것만 셉니다)`);
+      if (/정신/.test(v.n)) el(pay, 'span', 'small', '정신과 진료는 약관에서 빠져 있어 안 나올 수 있습니다.');
+      el(pay, 'span', 'muted small', '짐작한 금액입니다. 실제 금액은 보험사가 정합니다.');
+    } else if (real) el(pay, 'span', 'small', '낸 병원비를 적으면 예상 보험금이 나옵니다.');
+    if (L) el(pay, 'span', 'small' + (L.old ? ' hot' : ''), `${L.old && L.left >= 0 ? '진료받고 1년이 지났습니다. ' : ''}${L.text}${L.left >= 0 && L.left <= 90 ? ` (${L.end})` : ''}`);
+    pay.hidden = !pay.childNodes.length; const must = q.need.filter(x => x !== 'code');
+    dn.textContent = !real ? '무엇이 필요한지는 보험사에 확인하세요. 받은 서류에 체크하세요.' : q.miss.length ? '받은 서류에 체크하세요.' : '필요한 서류를 다 모았습니다.';
+    for (const [k, x] of Object.entries(D)) {
+      const code = ['rx', 'cert'].includes(k) && q.need.includes('code'), t = must.includes(k) ? '필요' : code ? '둘 중 하나 필요' : q.maybe.includes(k) ? '비급여 있으면 필요' : ''; x.tag.textContent = t; x.tag.hidden = !t; x.w.classList.toggle('dim', real && !t && !x.c.checked && !x.a.value);
+      const u = x.a.value.trim(), ok = Claim.okLink(u); x.go.hidden = !ok; if (ok) x.go.href = u; x.b.textContent = u ? '링크 고치기' : '사진 링크';
+    }
+  }
+  dlg.oninput = dlg.onchange = show; dlg.addEventListener('close', () => { dlg.oninput = dlg.onchange = null; }, { once: true }); X.show = show; return X;
+}
 function claim(name, R) {
-  dlg.replaceChildren(); el(dlg, 'h2', '', name); el(dlg, 'p', 'muted small', '같이 표시할 것을 고르세요. 고른 것은 한 묶음이 됩니다.'); const L = [];
+  dlg.replaceChildren(); el(dlg, 'h2', '', name); el(dlg, 'p', 'muted small', '같이 표시할 것을 고르세요. 고른 것은 한 묶음이 됩니다. 도수치료는 다른 진료와 따로 묶어 주세요.'); const L = [], day = {}; for (const r of R) day[r.d] = (day[r.d] || 0) + r.w;
+  const kf = el(dlg, 'label', 'field'); el(kf, 'span', '', '병원 종류 (2세대 실손일 때)'); const kd = el(kf, 'select'); for (const [k, v] of Object.entries(Claim.names)) el(kd, 'option', '', v, { value: k }); kd.value = Claim.guess(name);
+  const dl = el(dlg, 'label', 'check'), ds = el(dl, 'input', '', null, { type: 'checkbox' }); el(dl, 'span', '', '도수치료'); const est = el(dlg, 'p', 'small');
   const all = btn(dlg, 'ghost', '모두 고르기 / 빼기', () => { const on = L.some(([i]) => !i.checked); for (const [i] of L) i.checked = on; }); all.style.paddingLeft = 0;
-  for (const r of R) { const l = el(dlg, 'label', 'pickrow'), i = el(l, 'input', '', null, { type: 'checkbox' }); i.checked = true; el(l, 'span', 'what', r.d); el(l, 'span', 'num', won(r.w)); L.push([i, r]); }
+  for (const r of R) { const l = el(dlg, 'label', 'pickrow'), i = el(l, 'input', '', null, { type: 'checkbox' }); i.checked = true; const w = el(l, 'span', 'what', r.d), no = el(w, 'em', 'tag', '안 됨(공제 미만)'); el(l, 'span', 'num', won(r.w)); L.push([i, r, no]); }
+  const pack = P => ({ t: 'in', n: name, by: by.value.trim(), d: P.map(r => r.d).sort()[0] || '', w: 0, got: 0, st: st.value, on: st.value === 'sent' ? today() : '', rep: false, rows: P.map(r => r.k), m: '', chk: false, kd: kd.value, ds: ds.checked && !['', 'pharm'].includes(kd.value), pd: 0, np: '', dc: '', dl: '' });
+  function show() {
+    for (const [, r, no] of L) no.hidden = !kd.value || !Claim.low(kd.value, day[r.d]); dl.hidden = ['', 'pharm'].includes(kd.value);
+    const c = calcOf(pack(L.filter(([i]) => i.checked).map(([, r]) => r))); est.textContent = !c || !c.V.length ? '' : c.est ? `고른 것의 예상 보험금: ${c.upto ? '많아야 ' : ''}${won(c.est)}` : `고른 것은 안 됨 (${c.why})`;
+  }
   const f = el(dlg, 'label', 'field'); el(f, 'span', '', '보험사'); const by = el(f, 'input', '', null, { type: 'text', placeholder: '몰라도 됩니다' }); by.value = LS.get('by', '');
   const g = el(dlg, 'label', 'field'); el(g, 'span', '', '어떻게 됐나요'); const st = el(g, 'select'); for (const [k, v] of [['todo', '이제 신청할 것'], ['sent', '신청했음'], ['got', '이미 받았음'], ['none', '신청 안 함 (보험이 안 됨)']]) el(st, 'option', '', v, { value: k });
   const bar = el(dlg, 'div', 'bar'); btn(bar, 'primary grow', '저장', () => {
     const P = L.filter(([i]) => i.checked).map(([, r]) => r); if (!P.length) return toast('하나 이상 골라 주세요.'); const b = by.value.trim(); LS.set('by', b); dlg.close();
-    const d = P.map(r => r.d).sort()[0], E = []; for (let i = 0; i < P.length; i += 100) E.push({ type: 'plan', k: 's' + uid(), v: { t: 'in', n: name, by: b, d, w: 0, got: 0, st: st.value, on: st.value === 'sent' ? today() : '', rep: false, rows: P.slice(i, i + 100).map(r => r.k), m: '', chk: false } });
-    put(...E); toast(`${P.length}건을 "${ST[st.value]}"으로 표시했습니다.`);
-  }); btn(bar, '', '닫기', () => dlg.close()); dlg.showModal(); dlg.scrollTop = 0;
+    const E = []; for (let i = 0; i < P.length; i += 100) { const v = pack(P.slice(i, i + 100)), c = calcOf(v); if (c) v.w = c.est; E.push({ type: 'plan', k: 's' + uid(), v }); }
+    put(...E); toast(`${P.length}건을 "${ST[st.value]}"으로 표시했습니다.` + (st.value === 'todo' ? ' 누르면 필요 서류가 나옵니다.' : ''));
+  }); btn(bar, '', '닫기', () => dlg.close());
+  if (L.some(([, r]) => !Claim.low(kd.value, day[r.d]))) for (const [i, r] of L) i.checked = !Claim.low(kd.value, day[r.d]);
+  dlg.oninput = dlg.onchange = show; dlg.addEventListener('close', () => { dlg.oninput = dlg.onchange = null; }, { once: true }); all.addEventListener('click', show); show(); dlg.showModal(); dlg.scrollTop = 0;
 }
 
 /* ---------- 화면 ---------- */
-let showEnd = false, carPick = '', view = 'list', ym = today().slice(0, 7), pick = null, find = '', dayPick = null;
+let showLow = false, showEnd = false, carPick = '', view = 'list', ym = today().slice(0, 7), pick = null, find = '', dayPick = null;
 const V = $('#view'), TITLE = { list: '내역', cal: '달력', fix: '고정비', plan: '돈 일정', car: '자동차', stat: '통계', set: '설정' };
 function go(v) { view = v; pick = null; find = ''; dayPick = null; draw(); scrollTo(0, 0); }
 function monthHead(year) {
@@ -365,16 +437,22 @@ const Views = {
     const O = outs(), near = O.filter(x => x.d && daysTo(x.d) <= 31), far = O.filter(x => !near.includes(x)), c = el(V, 'section', 'card total'); el(c, 'span', 'muted small', '앞으로 한 달 안에 나갈 돈'); el(c, 'strong', '', won(near.reduce((a, x) => a + x.w, 0)));
     if (near.some(x => !x.w)) el(c, 'span', 'small muted', '금액을 모르는 것은 더하지 않았습니다.');
     const a = el(V, 'section', 'card'); el(a, 'h3', '', '낼 돈'); btn(a, 'wide', '+ 낼 돈 적기', () => editPlan(null, 'out')); for (const x of near) outRow(a, x); if (far.length) { el(el(a, 'div', 'dhead'), 'span', '', '그 뒤에 낼 돈, 날짜 모르는 돈'); for (const x of far) outRow(a, x); }
-    const I = S.plan.filter(p => p.t === 'in' && p.st !== 'none'), open = I.filter(p => p.st === 'todo' || p.st === 'sent'), got = I.filter(p => p.st === 'got' && p.on.startsWith(today().slice(0, 4))).reduce((x, p) => x + p.got, 0);
+    const I = S.plan.filter(p => p.t === 'in' && p.st !== 'none'), open = I.filter(p => p.st === 'todo' && !failed(p) || p.st === 'sent'), got = I.filter(p => p.st === 'got' && p.on.startsWith(today().slice(0, 4))).reduce((x, p) => x + p.got, 0);
     const b = el(V, 'section', 'card'); el(b, 'h3', '', '받을 돈, 보험금'); if (got) el(b, 'p', 'small', `올해 받은 돈 ${won(got)}`); btn(b, 'wide', '+ 받을 돈 적기', () => editPlan(null, 'in'));
-    const inRow = p => { const r = btn(b, 'row', '', () => editPlan(p)), t = el(r, 'span', 'what'), s = el(t, 'span', 'shop', p.n); if (p.chk) el(s, 'em', 'tag', '확인 필요'); el(t, 'span', 'sub', [p.by, p.d, p.rows.length && `병원비 ${p.rows.length}건`, p.m].filter(Boolean).join(' · ')); const q = el(r, 'span', 'due' + (p.st === 'todo' ? ' late' : ' soon')); el(q, 'b', '', ST[p.st]); if (p.got || p.w) el(q, 'span', 'num', won(p.got || p.w)); };
+    const E1 = open.reduce((a, p) => a + (S.calc.get(p.k)?.est || p.w), 0); if (E1) el(b, 'p', 'small', `기다리는 돈 ${won(E1)}쯤`);
+    const inRow = p => { const r = btn(b, 'row', '', () => editPlan(p)), t = el(r, 'span', 'what'), s = el(t, 'span', 'shop', p.n); const c = S.calc.get(p.k), q0 = Claim.papers(p, c), lim = p.st === 'todo' && insured(p) ? limit(firstDay(p)) : null; if (p.chk) el(s, 'em', 'tag', '확인 필요'); if (lim?.old) el(s, 'em', 'tag hot', lim.left < 0 ? '기한 지남' : '1년 지남'); el(t, 'span', 'sub', [p.by, p.d, p.rows.length && `병원비 ${p.rows.length}건`, q0.need.length && `서류 ${q0.need.length - q0.miss.length}/${q0.need.length}`, lim?.text, p.m].filter(Boolean).join(' · ')); const q = el(r, 'span', 'due' + (p.st === 'todo' ? ' late' : ' soon')); el(q, 'b', '', ST[p.st]); if (p.got || expect(c) || p.w) el(q, 'span', 'num', p.got ? won(p.got) : expect(c) || won(p.w)); };
     for (const p of open) inRow(p); if (!open.length) el(b, 'p', 'empty', '기다리는 돈이 없습니다.');
-    const U = unclaimed(), u = el(V, 'section', 'card'); el(u, 'h3', '', '보험금 확인 안 한 병원비'); el(u, 'p', 'muted small', '병원을 눌러 신청했는지 표시하세요. 보험이 안 되는 진료도 섞여 있습니다. 신청은 진료받고 2년 안에 하는 것이 안전합니다.');
-    if (!U.length) el(u, 'p', 'empty', '모두 확인했습니다.');
-    for (const [n, R] of U) { const r = btn(u, 'row', '', () => claim(n, R)), t = el(r, 'span', 'what'), old = R.map(x => x.d).sort()[0], left = daysTo(addYear(old, 2)); el(t, 'span', 'shop', n); el(t, 'span', 'sub', `${R.length}건 · ${old}부터` + (left <= 90 ? ` · 가장 오래된 것은 ${left}일 뒤면 2년` : '')); el(r, 'span', 'num', won(sum(R))); }
+    const U = unclaimed(), u = el(V, 'section', 'card'); el(u, 'h3', '', '보험금 확인 안 한 병원비'); el(u, 'p', 'muted small', '병원을 눌러 신청했는지 표시하세요. 보험이 안 되는 진료도 섞여 있습니다. 청구 기한은 진료받고 2년입니다.');
+    if (!U.ok.length) el(u, 'p', 'empty', '모두 확인했습니다.');
+    const uRow = (box, [n, R], no) => {
+      const r = btn(box, 'row', '', () => claim(n, R)), t = el(r, 'span', 'what'), s = el(t, 'span', 'shop', n), old = R.map(x => x.d).sort()[0], L = limit(old), k = R.filter(x => limit(x.d).old).length;
+      if (k && !no) el(s, 'em', 'tag hot', k === R.length ? '1년 지남' : `${k}건 1년 지남`); el(t, 'span', 'sub', no ? `${R.length}건 · 안 됨(공제 미만)` : `${R.length}건 · ${old}부터 · ` + (L.left <= 90 ? `가장 오래된 것 ${L.left}일 남음` : `첫 기한 ${L.end}`)); el(r, 'span', 'num', won(sum(R)));
+    };
+    for (const x of U.ok) uRow(u, x);
+    if (U.low.length) { const n = U.low.reduce((a, x) => a + x[1].length, 0); btn(u, 'wide lowbtn', showLow ? '안 됨(공제 미만) 접기' : `안 됨(공제 미만) ${n}건 보기`, () => { showLow = !showLow; draw(); }); if (showLow) { el(u, 'p', 'muted small', '한 번에 낸 돈이 공제(약국 8천 원, 의원 1만 원, 병원 1만 5천 원)를 넘지 않아 받을 돈이 없습니다. 병원 종류는 이름으로 짐작했습니다.'); for (const x of U.low) uRow(u, x, true); } }
     const E = [...I.filter(p => !open.includes(p)), ...S.plan.filter(p => p.t === 'out' && p.st === 'done'), ...S.plan.filter(p => p.st === 'none')]; if (!E.length) return;
     const e = el(V, 'section', 'card'); btn(e, 'wide', showEnd ? '끝난 것 접기' : `끝난 것 ${E.length}개 보기`, () => { showEnd = !showEnd; draw(); });
-    if (showEnd) for (const p of E) { const r = btn(e, 'row', '', () => editPlan(p)), t = el(r, 'span', 'what'); el(t, 'span', 'shop', p.n); el(t, 'span', 'sub', [p.t === 'out' ? '냄' : ST[p.st], p.on || p.d, p.by].filter(Boolean).join(' · ')); if (p.got || p.w) el(r, 'span', 'num', won(p.got || p.w)); }
+    if (showEnd) for (const p of E) { const r = btn(e, 'row', '', () => editPlan(p)), t = el(r, 'span', 'what'); el(t, 'span', 'shop', p.n); el(t, 'span', 'sub', [p.t === 'out' ? '냄' : failed(p) ? `안 됨(${failed(p)})` : ST[p.st], p.on || p.d, p.by].filter(Boolean).join(' · ')); if (p.got || p.w) el(r, 'span', 'num', won(p.got || p.w)); }
   },
   car() {
     const C = cars(), ok = r => !carPick || r.car === carPick; if (carPick && !C.includes(carPick)) carPick = '';
